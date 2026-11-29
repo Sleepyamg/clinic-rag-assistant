@@ -2,7 +2,7 @@
 .env
 .env.*
 !.env.example
-
+CLAUDE.md
 # ---- Python
 __pycache__/
 *.py[cod]
