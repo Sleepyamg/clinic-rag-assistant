@@ -1,0 +1,44 @@
+# ---- Secrets / local config (never commit)
+.env
+.env.*
+!.env.example
+
+# ---- Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.ipynb_checkpoints/
+
+# ---- Node / frontend
+node_modules/
+frontend/dist/
+npm-debug.log*
+yarn-error.log*
+.vite/
+
+# ---- Models and data that are downloaded, not written by you
+*.gguf
+*.safetensors
+*.bin
+models/
+hf-cache/
+
+# ---- Generated results
+eval/results.json
+
+# ---- Editors / OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db

@@ -1,0 +1,195 @@
+name: clinic-rag
+
+# Core app:     docker compose up -d --build
+# + monitoring: docker compose --profile monitoring up -d
+
+services:
+  # ------------------------------------------------------------------ core
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-rag}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-rag}
+      POSTGRES_DB: ${POSTGRES_DB:-rag}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-rag} -d ${POSTGRES_DB:-rag}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    mem_limit: 1g
+    restart: unless-stopped
+
+  ollama:
+    image: ollama/ollama:latest
+    environment:
+      OLLAMA_FLASH_ATTENTION: "1"       # needed for the quantized KV cache below
+      OLLAMA_KV_CACHE_TYPE: q8_0        # halves KV-cache VRAM -> 8k context fits in 4 GB
+      OLLAMA_CONTEXT_LENGTH: ${CONTEXT_WINDOW:-8192}
+      OLLAMA_KEEP_ALIVE: 30m
+      OLLAMA_NUM_PARALLEL: "1"          # one request at a time: parallel slots multiply KV-cache memory
+      OLLAMA_MAX_LOADED_MODELS: "1"
+    volumes:
+      - ollama:/root/.ollama
+    ports:
+      - "11434:11434"                   # optional: lets you run `ollama` tools from Windows too
+    # NVIDIA GPU (needs Docker Desktop + WSL2 + a recent NVIDIA driver). No GPU? delete this block.
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+  # One-shot: downloads the chat model (~2.5 GB) into the ollama volume, then exits.
+  ollama-pull:
+    image: ollama/ollama:latest
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    entrypoint: ["/bin/sh", "-c", "ollama pull ${LLM_MODEL:-qwen3:4b-instruct-2507-q4_K_M}"]
+    depends_on:
+      ollama:
+        condition: service_healthy
+    restart: "no"
+
+  ml:
+    build: ./ml
+    environment:
+      EMBED_MODEL: ${EMBED_MODEL:-BAAI/bge-m3}
+      RERANK_MODEL: ${RERANK_MODEL:-BAAI/bge-reranker-v2-m3}
+      TORCH_THREADS: ${TORCH_THREADS:-6}
+      MAX_SEQ_LENGTH: "512"
+    volumes:
+      - hf-cache:/models
+    mem_limit: 6g                       # both models in fp32 need ~4.5-5 GB of RAM
+    restart: unless-stopped
+
+  backend:
+    build: ./backend
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-rag}:${POSTGRES_PASSWORD:-rag}@db:5432/${POSTGRES_DB:-rag}
+      ML_URL: http://ml:8001
+      LLM_PROVIDER: ${LLM_PROVIDER:-ollama}
+      LLM_BASE_URL: ${LLM_BASE_URL:-http://ollama:11434}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-qwen3:4b-instruct-2507-q4_K_M}
+      CONTEXT_WINDOW: ${CONTEXT_WINDOW:-8192}
+      MAX_OUTPUT_TOKENS: ${MAX_OUTPUT_TOKENS:-1024}
+      RERANK_CANDIDATES: ${RERANK_CANDIDATES:-15}
+      TOP_K: ${TOP_K:-5}
+      RERANK_MIN_SCORE: ${RERANK_MIN_SCORE:-0.15}
+      CLINIC_NAME: ${CLINIC_NAME:-Nile Care Clinic}
+    volumes:
+      - ./data:/data:ro                 # for: docker compose exec backend python -m app.seed /data/clinic
+    ports:
+      - "8000:8000"                     # API docs at http://localhost:8000/docs
+    depends_on:
+      db:
+        condition: service_healthy
+      ml:
+        condition: service_healthy
+      ollama:
+        condition: service_started
+    mem_limit: 1g
+    restart: unless-stopped
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "3000:80"
+    depends_on:
+      - backend
+    mem_limit: 256m
+    restart: unless-stopped
+
+  # ------------------------------------------------------------ monitoring
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    profiles: [monitoring]
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=15d
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "9090:9090"
+    mem_limit: 512m
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:11.2.0
+    profiles: [monitoring]
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/rag-overview.json
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "3001:3000"
+    depends_on:
+      - prometheus
+    mem_limit: 512m
+    restart: unless-stopped
+
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:v0.49.1
+    profiles: [monitoring]
+    privileged: true
+    devices:
+      - /dev/kmsg
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+    mem_limit: 256m
+    restart: unless-stopped
+
+  postgres-exporter:
+    image: quay.io/prometheuscommunity/postgres-exporter:v0.15.0
+    profiles: [monitoring]
+    environment:
+      DATA_SOURCE_NAME: postgresql://${POSTGRES_USER:-rag}:${POSTGRES_PASSWORD:-rag}@db:5432/${POSTGRES_DB:-rag}?sslmode=disable
+    depends_on:
+      db:
+        condition: service_healthy
+    mem_limit: 128m
+    restart: unless-stopped
+
+  # GPU VRAM / utilization / temperature via nvidia-smi. Delete if you have no NVIDIA GPU.
+  gpu-exporter:
+    image: utkuozdemir/nvidia_gpu_exporter:1.2.1
+    profiles: [monitoring]
+    environment:
+      NVIDIA_DRIVER_CAPABILITIES: utility,compute
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu, utility]
+    mem_limit: 128m
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  ollama:
+  hf-cache:
+  prometheus-data:
+  grafana-data:
