@@ -39,6 +39,9 @@ def contains_any(text: str, needles: list[str]) -> bool:
 
 
 def main() -> None:
+    # Windows consoles default to cp1252, which can't print ✓/✗ or Arabic.
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser()
     parser.add_argument("--url", default="http://localhost:8000")
     parser.add_argument("--questions", default=str(Path(__file__).with_name("questions.json")))
