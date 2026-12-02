@@ -9,6 +9,7 @@ from psycopg_pool import AsyncConnectionPool
 
 from .config import settings
 from .db import to_vector_literal
+from .dialect import search_query
 from .metrics import RERANK_TOP_SCORE, STAGE_LATENCY
 from .ml_client import MLClient
 from .textutil import keyword_terms
@@ -54,6 +55,22 @@ def retrieval_query(question: str, history: list[dict]) -> str:
         if previous:
             return f"{previous[-1]}\n{question}"
     return question
+
+
+def candidate_queries(question: str, history: list[dict]) -> list[str]:
+    """Search queries to try in order, stopping at the first one that finds something.
+
+    1. With the previous question prepended (helps real follow-ups like "and how much is it?").
+    2. The question on its own: when the patient changed topic, mixing in the old question
+       drags the rerank score below the threshold (e.g. "Sunday hours" + "Friday hours").
+    Both get Egyptian-dialect fillers removed and MSA equivalents appended (see dialect.py).
+    """
+    queries: list[str] = []
+    for q in (retrieval_query(question, history), question):
+        q = search_query(q)
+        if q not in queries:
+            queries.append(q)
+    return queries
 
 
 async def retrieve(pool: AsyncConnectionPool, ml: MLClient, query: str) -> list[dict]:

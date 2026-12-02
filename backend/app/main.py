@@ -20,7 +20,8 @@ from .metrics import (CHUNKS, CONTEXT_CHUNKS, DOCUMENTS, DOCUMENTS_INDEXED, ERRO
                       TOKENS_PER_SECOND, TTFT)
 from .ml_client import MLClient
 from .prompts import NO_ANSWER_TEXT, build_messages
-from .retrieval import retrieval_query, retrieve
+from .dialect import search_query
+from .retrieval import candidate_queries, retrieve
 from .textutil import is_arabic
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -114,6 +115,40 @@ def source_payload(n: int, row: dict) -> dict:
     }
 
 
+REWRITE_PROMPT = (
+    "Rewrite the patient's last message as ONE short, standalone question in Modern Standard Arabic "
+    "about the clinic. Use the earlier messages only to fill in what the last message refers to. "
+    "Write day names in full (for example الأحد, not الحد). Do not answer it. "
+    "Output only the rewritten question."
+)
+
+
+async def rewrite_question(question: str, history: list[dict]) -> str | None:
+    """Turn a dialect or context-dependent question into a clear MSA search question (fallback only)."""
+    earlier = [m["content"][:300] for m in history if m.get("role") == "user"][-2:]
+    user = ("Earlier messages:\n" + "\n".join(f"- {m}" for m in earlier) + "\n\n" if earlier else "")
+    user += f"Last message: {question}"
+    parts: list[str] = []
+    t = time.perf_counter()
+    try:
+        async for ev in state.llm.stream_chat([{"role": "system", "content": REWRITE_PROMPT},
+                                               {"role": "user", "content": user}]):
+            if ev["type"] == "token":
+                parts.append(ev["text"])
+                if len("".join(parts)) > 300:  # a question, not an essay
+                    break
+    except Exception:
+        ERRORS.labels("rewrite").inc()
+        log.warning("Question rewrite failed", exc_info=True)
+        return None
+    finally:
+        STAGE_LATENCY.labels("rewrite").observe(time.perf_counter() - t)
+    lines = "".join(parts).strip().splitlines()
+    rewritten = lines[0].strip(" \"'«»") if lines else ""
+    log.info("Rewrote question %r -> %r", question, rewritten)
+    return rewritten or None
+
+
 async def answer_pipeline(req: ChatRequest, endpoint: str) -> AsyncIterator[dict]:
     """The whole RAG flow, as a stream of events shared by /api/chat (SSE) and /api/ask (JSON)."""
     REQUESTS.labels(endpoint).inc()
@@ -121,9 +156,19 @@ async def answer_pipeline(req: ChatRequest, endpoint: str) -> AsyncIterator[dict
     history = [m.model_dump() for m in req.history]
     lang = "ar" if is_arabic(req.question) else "en"
 
-    # 1) retrieve
+    # 1) retrieve: follow-up-aware query first, then the question alone (see candidate_queries).
+    #    Arabic only: if both fail, the LLM rewrites the question into one clear MSA question and
+    #    we search once more. That extra call (~1-2 s) only happens when nothing was found.
     try:
-        chunks = await retrieve(db.get_pool(), state.ml, retrieval_query(req.question, history))
+        chunks: list[dict] = []
+        for query in candidate_queries(req.question, history):
+            chunks = await retrieve(db.get_pool(), state.ml, query)
+            if chunks:
+                break
+        if not chunks and lang == "ar":
+            rewritten = await rewrite_question(req.question, history)
+            if rewritten:
+                chunks = await retrieve(db.get_pool(), state.ml, search_query(rewritten))
     except Exception:
         ERRORS.labels("retrieval").inc()
         log.exception("Retrieval failed")
