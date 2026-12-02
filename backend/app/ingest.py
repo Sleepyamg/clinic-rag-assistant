@@ -205,6 +205,10 @@ async def ingest_document(pool: AsyncConnectionPool, ml: MLClient, filename: str
 
     async with pool.connection() as conn:
         async with conn.transaction():
+            # Same filename, new content = an updated version: replace the old one (its chunks are
+            # deleted by ON DELETE CASCADE) so outdated text can't be retrieved any more.
+            cur = await conn.execute("DELETE FROM documents WHERE filename = %s RETURNING id", (filename,))
+            replaced = await cur.fetchall()
             cur = await conn.execute(
                 "INSERT INTO documents (filename, title, content_hash, num_chunks) "
                 "VALUES (%s, %s, %s, %s) RETURNING id",
@@ -222,4 +226,4 @@ async def ingest_document(pool: AsyncConnectionPool, ml: MLClient, filename: str
                     ],
                 )
     return {"id": str(doc_id), "filename": filename, "title": title,
-            "num_chunks": len(chunks), "status": "indexed"}
+            "num_chunks": len(chunks), "status": "updated" if replaced else "indexed"}
