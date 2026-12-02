@@ -70,7 +70,9 @@ export default function App() {
     refreshDocs();
   }, []);
 
-  useEffect(() => endRef.current?.scrollIntoView({ behavior: "smooth" }), [messages]);
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages]);
 
   const updateLast = (fn) =>
     setMessages((prev) => {

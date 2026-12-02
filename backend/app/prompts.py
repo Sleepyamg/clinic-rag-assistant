@@ -5,6 +5,7 @@
 Priority when space runs out: system > question > best chunks > recent history > more chunks.
 """
 import re
+from datetime import datetime, timedelta, timezone
 
 from .config import settings
 from .textutil import estimate_tokens
@@ -16,7 +17,8 @@ Rules:
 2. You do not give medical advice. Never diagnose, never recommend medicines or doses, never interpret symptoms or test results. For health questions, say kindly that you can't give medical advice and suggest booking with the relevant doctor or department if the CONTEXT names one. For emergencies, tell them to call the ambulance (123) or go to the nearest emergency department.
 3. After each fact, cite its source number in square brackets, e.g. [1] or [2][3].
 4. Answer in the same language as the patient's question (Arabic or English). For Arabic, use clear Modern Standard Arabic or simple Egyptian Arabic.
-5. Be concise and friendly. Use short bullet lists for schedules, prices or steps."""
+5. Be concise and friendly. Use short bullet lists for schedules, prices or steps.
+6. Today is {today}. Use it for words like "today" or "tomorrow" (النهارده، بكره). Appointment availability lists are only valid for the dates written in them."""
 
 NO_ANSWER_TEXT = {
     "en": ("I couldn't find this in the clinic's documents. Please contact the clinic reception, "
@@ -37,8 +39,18 @@ def format_chunk(n: int, row: dict) -> str:
     return f"[{n}] Source: {where}\n{row['content']}"
 
 
+def clinic_today() -> str:
+    """Today's date in Cairo, e.g. 'Wednesday 2026-12-02'. Falls back to UTC+2 without tz data."""
+    try:
+        from zoneinfo import ZoneInfo
+        now = datetime.now(ZoneInfo("Africa/Cairo"))
+    except Exception:
+        now = datetime.now(timezone(timedelta(hours=2)))
+    return now.strftime("%A %Y-%m-%d")
+
+
 def build_messages(question: str, history: list[dict], chunks: list[dict]) -> tuple[list[dict], list[dict], dict]:
-    system = SYSTEM_PROMPT.format(clinic=settings.clinic_name)
+    system = SYSTEM_PROMPT.format(clinic=settings.clinic_name, today=clinic_today())
     sys_tokens = estimate_tokens(system)
     q_tokens = estimate_tokens(question) + 20  # + the "CONTEXT/QUESTION" scaffolding
 

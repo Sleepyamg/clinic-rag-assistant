@@ -7,7 +7,7 @@ LATENCY_BUCKETS = (0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2, 4, 8, 15, 30, 60)
 REQUESTS = Counter("rag_requests_total", "Questions received", ["endpoint"])
 STAGE_LATENCY = Histogram(
     "rag_stage_latency_seconds", "Latency of each pipeline stage",
-    ["stage"],  # embed | search | rerank | llm | ingest
+    ["stage"],  # embed | search | rerank | rewrite | llm | ingest
     buckets=LATENCY_BUCKETS,
 )
 REQUEST_LATENCY = Histogram(
