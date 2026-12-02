@@ -1,0 +1,11 @@
+# Same weights as qwen3:4b-instruct-2507-q4_K_M, but with every layer on the GPU.
+# By default Ollama kept the output layer on the CPU on a 4 GB RTX 3050 (82% GPU, ~32 tok/s);
+# forcing all layers onto the GPU gave ~50 tok/s and used ~3.2 GB VRAM with a 6144-token context.
+#
+#   ollama pull qwen3:4b-instruct-2507-q4_K_M
+#   ollama create clinic-qwen3 -f ollama/Modelfile.clinic-qwen3
+#
+# Then set LLM_MODEL=clinic-qwen3 in .env. If other apps use the GPU and loading fails,
+# go back to LLM_MODEL=qwen3:4b-instruct-2507-q4_K_M.
+FROM qwen3:4b-instruct-2507-q4_K_M
+PARAMETER num_gpu 99
