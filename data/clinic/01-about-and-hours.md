@@ -15,9 +15,10 @@ Free underground parking is available for patients for up to 2 hours. The buildi
 
 ## Opening hours
 
-- Saturday to Thursday: 9:00 AM to 9:00 PM (09:00–21:00)
+- Saturday, Sunday, Monday, Tuesday, Wednesday and Thursday (Saturday to Thursday): 9:00 AM to 9:00 PM (09:00–21:00)
 - Friday: 2:00 PM to 8:00 PM (14:00–20:00)
-- The laboratory takes blood samples Saturday to Thursday from 8:00 AM to 2:00 PM (08:00–14:00). The lab is closed for sample collection on Fridays.
+- The clinic is open 7 days a week; there is no weekly day off.
+- The laboratory takes blood samples Saturday, Sunday, Monday, Tuesday, Wednesday and Thursday from 8:00 AM to 2:00 PM (08:00–14:00). The lab is closed for sample collection on Fridays.
 
 ## Ramadan hours
 
